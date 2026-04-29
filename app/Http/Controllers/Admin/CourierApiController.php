@@ -1,0 +1,104 @@
+<?php
+
+namespace App\Http\Controllers\admin;
+use App\Http\Controllers\Controller;
+use App\Models\Orders;
+use App\Models\CourierApi;
+use App\Models\FeatureActivation;
+use App\Services\SteadfastService;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class CourierApiController extends Controller
+{
+
+    public function index(){
+        $features = FeatureActivation::all();
+        $featuresConfig = $features->pluck('status', 'name')->toArray();
+        $courierApi = CourierApi::all();
+        $courierStatusConfig = $courierApi->keyBy('courier_name')->toArray();
+        if ($featuresConfig['courier_api'] == '1') {
+        return view('adminDash.settings.api.courier.index',compact('courierStatusConfig'));
+        // return $courierStatusConfig;
+        }else{
+            abort(404);
+        }
+    }
+
+    public function updateStatus(Request $request)
+    {
+        // 1. ইনপুট ডেটা যাচাই করুন
+        $validated = $request->validate([
+            'courier_name' => 'required|string|in:steadfast,pathao,paperfly,cityfast,redx,ecourier',
+        ]);
+
+        $courierName = $validated['courier_name'];
+
+        DB::beginTransaction();
+
+        try {
+            // 2. সবগুলোর স্ট্যাটাস 0 করুন (একচেটিয়া নির্বাচন নিশ্চিত করার জন্য)
+            DB::table('courier_apis')->update(['status' => 0]);
+
+            // 3. নির্বাচিত কুরিয়ারটির স্ট্যাটাস 1 করুন
+            $updated = DB::table('courier_apis')
+                        ->where('courier_name', $courierName)
+                        ->update(['status' => 1]);
+
+            DB::commit();
+
+            if ($updated) {
+                return response()->json([
+                    'success' => true,
+                    'message' => "{$courierName} কে সফলভাবে প্রধান কুরিয়ার হিসেবে সেট করা হয়েছে।"
+                ], 200);
+            } else {
+                // যদি no rows updated হয় (ডাটাবেসে কুরিয়ারের নাম না থাকলে)
+                return response()->json([
+                    'success' => false,
+                    'message' => "কুরিয়ার ডাটাবেসে খুঁজে পাওয়া যায়নি।"
+                ], 404);
+            }
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            // ডাটাবেস ত্রুটি হলে
+            return response()->json([
+                'success' => false,
+                'message' => 'ডাটাবেস আপডেটে ব্যর্থতা: ' . $e->getMessage()
+            ], 500);
+        }
+    }
+
+
+
+
+
+
+public function checkCustomerStatus(Request $request)
+{
+    $invoiceId = $request->input('invoice');
+
+    $order = Orders::where('invoice_id', $invoiceId)->first();
+
+    if (!$order) {
+        return response()->json(['message' => 'Order not found in your system.'], 404);
+    }
+
+    $steadfastService = new SteadfastService();
+    $response = $steadfastService->checkStatusByInvoice($order->invoice_id);
+
+    if (isset($response['status']) && $response['status'] == 200) {
+        return response()->json([
+            'status' => 'success',
+            'delivery_status' => $response['delivery_status'],
+            'tracking_code' => $order->tracking_code,
+            'customer_name' => $order->customer_name,
+        ]);
+    }
+
+    return response()->json(['status' => 'error', 'message' => 'Could not fetch status from Steadfast.']);
+}
+
+
+}
